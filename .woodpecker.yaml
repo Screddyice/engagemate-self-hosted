@@ -57,4 +57,7 @@ steps:
       - npx tsc --noEmit
 
 when:
-  event: [push, pull_request, manual]
+  - event: pull_request
+  - event: push
+    branch: ${CI_REPO_DEFAULT_BRANCH}
+  - event: manual
