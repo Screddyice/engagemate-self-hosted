@@ -11,13 +11,10 @@ def _workflow() -> dict[str, object]:
     return yaml.load(WORKFLOW_PATH.read_text(), Loader=yaml.BaseLoader)
 
 
-def test_ci_runs_for_main_pull_requests_and_pushes() -> None:
+def test_github_ci_starts_only_by_hand_because_crow_builds_each_commit() -> None:
     workflow = _workflow()
 
-    assert workflow["on"] == {
-        "pull_request": {"branches": ["main"]},
-        "push": {"branches": ["main"]},
-    }
+    assert workflow["on"] == {"workflow_dispatch": ""}
     assert workflow["permissions"] == {"contents": "read"}
 
 
