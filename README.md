@@ -65,7 +65,7 @@ Database tests create throwaway databases using `PGHOST`/`PGPORT` and skip if Po
 
 ### CI
 
-Pull requests and pushes are checked by Crow CI, a Woodpecker-compatible server that runs on the maintainer's Mac. The pipeline in `.woodpecker.yaml` runs the same backend tests and web tests, build and type check as `.github/workflows/ci.yml`, against a disposable PostgreSQL 16 service, and posts a `ci/crow/...` status on the commit. The GitHub `CI` workflow also runs its backend and web jobs on every pull request and push to `main`, as it always has.
+GitHub Actions runs `.github/workflows/ci.yml` on pull requests and on pushes to `main`. It runs the backend tests, the web tests, the build and the type check against a disposable PostgreSQL 16 service.
 
 ## Privacy
 
@@ -74,17 +74,3 @@ Only blank templates and synthetic fixtures belong in this repository. Owner acc
 ## License
 
 MIT. See [LICENSE](LICENSE).
-
-## CI on Crow: one build per commit (2026-12-02)
-
-Crow CI on the src box (https://ci.os.shawn-reddy.com) builds pull requests, manual
-runs and pushes to the default branch. A push to any other branch no longer builds
-on its own, because the pull request build already covers that commit. This halves
-the builds per pull request and the GitHub API calls Crow makes for them.
-
-## GitHub Actions is a by-hand fallback (2026-12-04)
-
-`.github/workflows/ci.yml` repeats checks that Crow already runs, so it no longer starts on
-pull requests or pushes and a commit is never built twice. The workflow is also switched off
-in the repo's Actions settings. To use it when Crow is down, switch it on
-(`gh workflow enable ci.yml`) and start it by hand (`gh workflow run ci.yml --ref <branch>`).
