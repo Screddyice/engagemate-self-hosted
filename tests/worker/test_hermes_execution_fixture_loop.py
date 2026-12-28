@@ -87,6 +87,7 @@ async def test_fixture_gateway_drives_a_disabled_audited_execution_loop(
 
     active = SimpleNamespace(
         completed=False,
+        view_only=False,
         stopping=False,
         tool_tasks=set(),
         check_deadline=None,
