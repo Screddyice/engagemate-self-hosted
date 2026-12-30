@@ -100,8 +100,7 @@ def pool():
 def _paying_owner(connection) -> uuid.UUID:
     """Create an owner whose subscription is active, and return their id.
 
-    Demand counts only accounts owned by a paying subscriber, so a capacity
-    test that wants an account to create demand has to give it an owner.
+    Owner installs exclude orphaned accounts from demand.
     """
 
     owner = uuid.uuid4()
@@ -825,13 +824,8 @@ def _account(connection, owner: uuid.UUID, geo: Geo) -> None:
     )
 
 
-def test_demand_counts_only_accounts_whose_owner_is_paying(pool) -> None:
-    """A seven-day trial must never trigger a recurring lease purchase.
-
-    A lease bills monthly. Buying one the moment someone starts a trial means
-    paying for people who may never convert, so demand follows conversion and
-    trials are served from spares instead.
-    """
+def test_self_hosted_demand_ignores_legacy_subscription_status(pool) -> None:
+    """All owned accounts contribute demand after the owner migration."""
 
     geo = Geo("US", "AZ", "Phoenix")
     with pool.connection() as connection:
@@ -842,7 +836,8 @@ def test_demand_counts_only_accounts_whose_owner_is_paying(pool) -> None:
 
     snapshot = PostgresCapacityRepository(pool).get_snapshot(geo)
 
-    assert snapshot.connected_accounts == 1
+    assert snapshot.connected_accounts == 4
+    assert snapshot.trial_accounts == 0
 
 
 def test_demand_ignores_paying_accounts_in_another_geography(pool) -> None:
@@ -877,7 +872,7 @@ def _trialing_owner(connection) -> uuid.UUID:
     return owner
 
 
-def test_the_snapshot_counts_trial_accounts_separately(pool) -> None:
+def test_legacy_trial_accounts_count_as_owned_accounts(pool) -> None:
     geo = Geo("US", "AZ", "Phoenix")
     with pool.connection() as connection:
         _account(connection, _paying_owner(connection), geo)
@@ -886,22 +881,17 @@ def test_the_snapshot_counts_trial_accounts_separately(pool) -> None:
 
     snapshot = PostgresCapacityRepository(pool).get_snapshot(geo)
 
-    assert snapshot.connected_accounts == 1
-    assert snapshot.trial_accounts == 2
+    assert snapshot.connected_accounts == 3
+    assert snapshot.trial_accounts == 0
 
 
-def test_leases_serving_trials_are_counted_across_every_geography(pool) -> None:
-    """The ceiling is global, because the money is.
-
-    Attribution is derived from the owner's subscription rather than stored,
-    so a conversion frees a trial slot with nothing to clear and nothing to
-    drift out of date.
-    """
+def test_self_hosted_leases_do_not_consume_trial_slots(pool) -> None:
+    """Bindings in different locations have no trial attribution."""
 
     phoenix = Geo("US", "AZ", "Phoenix")
     copenhagen = Geo("DK", "84", "Copenhagen")
     with pool.connection() as connection:
-        for geo in (phoenix, copenhagen):
+        for index, geo in enumerate((phoenix, copenhagen), start=1):
             owner = _trialing_owner(connection)
             account = connection.execute(
                 """
@@ -912,7 +902,7 @@ def test_leases_serving_trials_are_counted_across_every_geography(pool) -> None:
                 (owner, geo.country, geo.region, geo.city),
             ).fetchone()["id"]
             proxy = _insert_proxy(
-                connection, host=f"203.0.113.{abs(hash(geo.city)) % 200 + 1}", geo=geo
+                connection, host=f"203.0.113.{index}", geo=geo
             )
             connection.execute(
                 "INSERT INTO proxy_bindings (user_id, ig_account_id, proxy_id) "
@@ -922,10 +912,12 @@ def test_leases_serving_trials_are_counted_across_every_geography(pool) -> None:
 
     snapshot = PostgresCapacityRepository(pool).get_snapshot(phoenix)
 
-    assert snapshot.trial_leases_in_use == 2
+    assert snapshot.connected_accounts == 1
+    assert snapshot.confirmed_proxies == 1
+    assert snapshot.trial_leases_in_use == 0
 
 
-def test_a_converted_owner_frees_their_trial_slot(pool) -> None:
+def test_changing_legacy_status_preserves_self_hosted_capacity(pool) -> None:
     geo = Geo("US", "AZ", "Phoenix")
     with pool.connection() as connection:
         owner = _trialing_owner(connection)
@@ -944,7 +936,9 @@ def test_a_converted_owner_frees_their_trial_slot(pool) -> None:
         )
 
     repository = PostgresCapacityRepository(pool)
-    assert repository.get_snapshot(geo).trial_leases_in_use == 1
+    before = repository.get_snapshot(geo)
+    assert before.connected_accounts == 1
+    assert before.trial_leases_in_use == 0
 
     with pool.connection() as connection:
         connection.execute(
@@ -952,6 +946,7 @@ def test_a_converted_owner_frees_their_trial_slot(pool) -> None:
         )
 
     after = repository.get_snapshot(geo)
+    assert after == before
     assert after.trial_leases_in_use == 0
     assert after.connected_accounts == 1
 
