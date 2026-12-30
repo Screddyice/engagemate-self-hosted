@@ -777,35 +777,29 @@ def test_two_overlapping_transactions_cannot_claim_the_same_manager_week(pool) -
             (user_id, week_start, "manager@example.test", now, now),
         )
 
-    def attempt(connection) -> DeliveryClaim | None:
-        barrier.wait()
-        return repository._claim_with_connection(
-            connection,
-            user_id,
-            week_start,
-            "manager@example.test",
-            now,
-        )
-
-    with (
-        pool.connection() as first_connection,
-        pool.connection() as second_connection,
-    ):
-        first_transaction = first_connection.execute(
-            "SELECT txid_current() AS id"
-        ).fetchone()["id"]
-        second_transaction = second_connection.execute(
-            "SELECT txid_current() AS id"
-        ).fetchone()["id"]
-        assert first_transaction != second_transaction
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            claims = list(
-                executor.map(
-                    lambda connection: attempt(connection),
-                    (first_connection, second_connection),
-                )
+    def attempt() -> tuple[int, DeliveryClaim | None]:
+        # Each worker must commit independently. A competing INSERT can wait
+        # on the winner even before the SKIP LOCKED query is reached.
+        with pool.connection() as connection:
+            transaction = connection.execute(
+                "SELECT txid_current() AS id"
+            ).fetchone()["id"]
+            connection.execute("SET LOCAL lock_timeout = '5s'")
+            barrier.wait(timeout=10)
+            return transaction, repository._claim_with_connection(
+                connection,
+                user_id,
+                week_start,
+                "manager@example.test",
+                now,
             )
 
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [executor.submit(attempt) for _ in range(2)]
+        results = [future.result() for future in futures]
+
+    assert results[0][0] != results[1][0]
+    claims = [claim for _, claim in results]
     winners = [claim for claim in claims if claim is not None]
     assert len(winners) == 1
     row = _delivery_row(pool, user_id, week_start)
